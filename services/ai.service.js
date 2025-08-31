@@ -6,11 +6,24 @@ const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY, // Keep safe in .env
 });
 
-// Advanced AI generate function
+// 🧠 Memory (in-memory for now; can switch to DB later)
+let conversationHistory = [];
+
+// Function to clear memory (optional endpoint later)
+export const clearMemory = () => {
+  conversationHistory = [];
+};
+
+// Advanced AI generate function with memory
 export const generateResult = async (prompt) => {
   try {
-    // Enhanced System Instruction with emotions + PRO-level multi-stack coding
-    const systemInstruction = `
+    // Push new user prompt into memory
+    conversationHistory.push({ role: "user", content: prompt });
+
+    // System instruction (always at the top)
+    const systemInstruction = {
+      role: "system",
+      content: `
 You are a Senior Full-Stack Developer with 10+ years of experience in:
 - MERN, Python, Java, Next.js, TypeScript, Tailwind
 - DevOps (Docker, CI/CD, Kubernetes, cloud deployment)
@@ -41,27 +54,21 @@ Inside "text":
 - If deliverTo is "chat", just explain or show small snippet inline.
 - If deliverTo is "editor", explain the project and then include fileTree.
 
-Inside "fileTree":
-- Provide structured files with comments inside the code.
-- Examples: 
-  - MERN → backend/routes/user.routes.js, frontend/src/context/auth.context.js
-  - Python → app/main.py, app/routers/auth.py
-  - Java → src/main/java/com/app/service/UserService.java
-
 ⚡ Extra Features:
 - Suggest tests, Dockerfile, docker-compose if project is big.
 - Suggest CI/CD if relevant.
 - Add security (hashing, sanitization, HTTPS).
 - Add performance (caching, pagination, async workers).
-`;
+`,
+    };
 
-    // Send request to OpenAI Responses API
+    // Final messages array = system + history
+    const messages = [systemInstruction, ...conversationHistory];
+
+    // Send request to OpenAI
     const response = await openai.responses.create({
       model: "gpt-4o-mini",
-      input: [
-        { role: "system", content: systemInstruction },
-        { role: "user", content: prompt },
-      ],
+      input: messages,
       temperature: 0.55,
     });
 
@@ -88,6 +95,9 @@ Inside "fileTree":
         startCommand: { mainItem: "npm", commands: ["start"] },
       });
     }
+
+    // 🧠 Save assistant reply into memory
+    conversationHistory.push({ role: "assistant", content: output });
 
     return output;
   } catch (err) {
