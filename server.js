@@ -4,28 +4,33 @@ import http from 'http';
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-
 import app from './app.js';
 import projectModel from './models/project.model.js';
 import { generateResult } from './services/ai.service.js';
 
-// ✅ Server port
 const port = process.env.PORT || 5000;
 
-// ✅ Create HTTP + Socket.IO server
+// ✅ Create HTTP server
 const server = http.createServer(app);
 
+// ✅ Define allowed origins for Socket.IO
+const allowedOrigins = [
+  "http://localhost:5173",             // local frontend
+  "https://thesearchifiai.netlify.app", // deployed frontend (this one matters)
+  "https://thesearchifi.netlify.app"    // fallback old name
+];
+
+// ✅ Configure Socket.IO CORS properly
 const io = new Server(server, {
   cors: {
-    origin: [
-      "http://localhost:5173",              // local dev
-      "https://thesearchifi.netlify.app",   // deployed frontend
-    ],
+    origin: allowedOrigins,
     methods: ["GET", "POST"],
+    credentials: true,
   },
+  transports: ["websocket", "polling"], // ensure both supported
 });
 
-// ✅ Connect to MongoDB
+// ✅ MongoDB connection
 mongoose
   .connect(process.env.MONGO_URI, {
     useNewUrlParser: true,
@@ -34,27 +39,27 @@ mongoose
   .then(() => console.log("✅ MongoDB connected successfully"))
   .catch((err) => console.error("❌ MongoDB connection error:", err));
 
-// ✅ Socket.IO authentication middleware
+// ✅ Socket.IO Authentication
 io.use(async (socket, next) => {
   try {
     const token =
       socket.handshake.auth?.token ||
-      socket.handshake.headers.authorization?.split(' ')[1];
+      socket.handshake.headers.authorization?.split(" ")[1];
     const projectId = socket.handshake.query.projectId;
 
     if (!mongoose.Types.ObjectId.isValid(projectId)) {
-      return next(new Error('Invalid projectId'));
+      return next(new Error("Invalid projectId"));
     }
 
     socket.project = await projectModel.findById(projectId);
 
     if (!token) {
-      return next(new Error('Authentication error'));
+      return next(new Error("Authentication error"));
     }
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     if (!decoded) {
-      return next(new Error('Authentication error'));
+      return next(new Error("Authentication error"));
     }
 
     socket.user = decoded;
@@ -64,42 +69,42 @@ io.use(async (socket, next) => {
   }
 });
 
-// ✅ Socket.IO message handlers
-io.on('connection', (socket) => {
+// ✅ Socket.IO Events
+io.on("connection", (socket) => {
   socket.roomId = socket.project._id.toString();
-  console.log('👤 User connected to room:', socket.roomId);
+  console.log("👤 Connected to room:", socket.roomId);
 
   socket.join(socket.roomId);
 
-  socket.on('project-message', async (data) => {
+  socket.on("project-message", async (data) => {
     const message = data.message;
-    const aiIsPresentInMessage = message.includes('@ai');
+    const aiIsPresentInMessage = message.includes("@ai");
 
-    // Broadcast message to others
-    socket.broadcast.to(socket.roomId).emit('project-message', data);
+    // Broadcast to other users
+    socket.broadcast.to(socket.roomId).emit("project-message", data);
 
-    // 🤖 If AI mentioned, generate response
+    // 🤖 AI Message
     if (aiIsPresentInMessage) {
-      const prompt = message.replace('@ai', '');
+      const prompt = message.replace("@ai", "");
       const result = await generateResult(prompt);
 
-      io.to(socket.roomId).emit('project-message', {
+      io.to(socket.roomId).emit("project-message", {
         message: result,
         sender: {
-          _id: 'ai',
-          email: 'AI Bot 🤖',
+          _id: "ai",
+          email: "AI Bot 🤖",
         },
       });
     }
   });
 
-  socket.on('disconnect', () => {
-    console.log('❌ User disconnected');
+  socket.on("disconnect", () => {
+    console.log("❌ User disconnected from room:", socket.roomId);
     socket.leave(socket.roomId);
   });
 });
 
-// ✅ Start Server
+// ✅ Start the server
 server.listen(port, () => {
   console.log(`🚀 Server running at http://localhost:${port}`);
 });
