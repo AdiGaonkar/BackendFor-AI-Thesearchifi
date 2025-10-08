@@ -1,31 +1,40 @@
+// server.js
 import 'dotenv/config';
 import http from 'http';
-import app from './app.js';
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
+
+import app from './app.js';
 import projectModel from './models/project.model.js';
 import { generateResult } from './services/ai.service.js';
 
-// ✅ import your routes
-import userRoutes from './routes/user.routes.js';
-import projectRoutes from './routes/project.routes.js';  // <-- added this
+// ✅ Server port
+const port = process.env.PORT || 5000;
 
-const port = process.env.PORT || 3000;
-
-// ✅ mount routes
-app.use("/api/users", userRoutes);
-app.use("/api/projects", projectRoutes);
-app.use("/api/create", projectRoutes);  // <-- added this
-
+// ✅ Create HTTP + Socket.IO server
 const server = http.createServer(app);
+
 const io = new Server(server, {
   cors: {
-    origin: '*'
-  }
+    origin: [
+      "http://localhost:5173",              // local dev
+      "https://thesearchifi.netlify.app",   // deployed frontend
+    ],
+    methods: ["GET", "POST"],
+  },
 });
 
-// --- socket.io auth middleware ---
+// ✅ Connect to MongoDB
+mongoose
+  .connect(process.env.MONGO_URI, {
+    useNewUrlParser: true,
+    useUnifiedTopology: true,
+  })
+  .then(() => console.log("✅ MongoDB connected successfully"))
+  .catch((err) => console.error("❌ MongoDB connection error:", err));
+
+// ✅ Socket.IO authentication middleware
 io.use(async (socket, next) => {
   try {
     const token =
@@ -55,19 +64,21 @@ io.use(async (socket, next) => {
   }
 });
 
-// --- socket.io events ---
-io.on('connection', socket => {
+// ✅ Socket.IO message handlers
+io.on('connection', (socket) => {
   socket.roomId = socket.project._id.toString();
-  console.log('a user connected');
+  console.log('👤 User connected to room:', socket.roomId);
 
   socket.join(socket.roomId);
 
-  socket.on('project-message', async data => {
+  socket.on('project-message', async (data) => {
     const message = data.message;
     const aiIsPresentInMessage = message.includes('@ai');
 
+    // Broadcast message to others
     socket.broadcast.to(socket.roomId).emit('project-message', data);
 
+    // 🤖 If AI mentioned, generate response
     if (aiIsPresentInMessage) {
       const prompt = message.replace('@ai', '');
       const result = await generateResult(prompt);
@@ -76,18 +87,19 @@ io.on('connection', socket => {
         message: result,
         sender: {
           _id: 'ai',
-          email: 'AI'
-        }
+          email: 'AI Bot 🤖',
+        },
       });
     }
   });
 
   socket.on('disconnect', () => {
-    console.log('user disconnected');
+    console.log('❌ User disconnected');
     socket.leave(socket.roomId);
   });
 });
 
+// ✅ Start Server
 server.listen(port, () => {
-  console.log(`🚀 Server is running on port ${port}`);
+  console.log(`🚀 Server running at http://localhost:${port}`);
 });
